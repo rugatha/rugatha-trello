@@ -878,7 +878,7 @@ aside > .sidebar-boards {
   background:var(--board-hover-overlay)}
 .board-header button:focus-visible,.board-controls button:focus-visible,.add-column:focus-visible{
   outline-color:var(--on-primary)}
-.main #archiveBtn,.main #refreshWorkspace{
+.main #archiveBtn,.main #refreshWorkspace,.main #retryBoardChanges,.main #discardBoardChanges{
   background:var(--surface);
   color:var(--ink)}
 .board-header .tab{border-bottom-color:var(--on-primary)}
@@ -1010,7 +1010,10 @@ a.nav-button:focus-visible{outline:2px solid var(--primary)}
 button.completion-toggle:hover{background:var(--hover-surface)}
 button.completion-toggle.completed:hover{background:#9acb42}
 .card-title{display:flex;align-items:flex-start;gap:9px}
-.card-completion{padding-top:1px;flex-shrink:0}
+.card-completion{display:flex;align-items:center;min-height:23px;flex-shrink:0}
+.card-completion button{position:relative}
+.card-completion button::before{content:"";position:absolute;inset:-7px}
+.card-title>span:last-child{overflow-wrap:anywhere}
 .card-completion .completion-toggle{width:18px;height:18px;min-width:18px;font-size:12px}
 .selected-labels{display:flex;flex-wrap:wrap;gap:5px}
 .label-picker{margin-top:12px;border:1px solid var(--input-line);border-radius:8px;background:var(--surface)}
@@ -1057,3 +1060,40 @@ button.completion-toggle.completed:hover{background:#9acb42}
 .board-order-handle:active{cursor:grabbing}
 .board-order-row.dragging{background:var(--surface);outline:2px solid var(--primary);outline-offset:-2px;border-radius:6px}
 .board-order-row.dragging .board-order-handle{cursor:grabbing}
+
+/* Save feedback stays visible even on long cards. */
+.card-save-bar{
+  position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;
+  padding:7px 26px;background:var(--subtle-surface);color:var(--muted);
+  font-size:12px;line-height:1.5;border-bottom:1px solid var(--line);flex-wrap:wrap
+}
+.card-save-bar:has(#cardSaveStatus:empty){display:none}
+.card-save-bar button{padding:6px 9px;background:var(--hover-surface);color:var(--ink)}
+#cardSaveStatus{overflow-wrap:anywhere}
+#retryCard{background:var(--primary);color:var(--on-action)}
+.attachment-preview{padding:0;flex:none;cursor:zoom-in;line-height:0}
+.attachment-preview:hover{outline:2px solid var(--primary)}
+.attachment .grow{min-width:0}
+#imageViewer{
+  padding:0;width:min(1120px,96vw);height:92dvh;max-width:96vw;max-height:96dvh;
+  background:#101614;color:#f5f8f6;border:1px solid #ffffff32;border-radius:14px
+}
+#imageViewer[open]{display:flex;flex-direction:column}
+#imageViewer::backdrop{background:#080e0cdb}
+#imageViewer header,#imageViewer footer{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px}
+#imageName{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#imageIndex,#imageStatus{color:#cfdbd5;font-size:13px}
+#imageStatus:not(:empty){text-align:center;padding:0 12px 12px}
+#imageViewer button{min-width:40px;min-height:40px;background:#ffffff14}
+#imageViewer button:hover{background:#ffffff30}
+#imageViewer button:focus-visible{outline:2px solid white}
+#imageViewer [hidden]{display:none}
+.image-stage{flex:1;min-height:0;overflow:auto;display:flex;background:#080b0a;overscroll-behavior:contain}
+.image-stage img{margin:auto;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;flex:none}
+.image-stage.zoomed img{max-width:none;max-height:none;min-width:150%;cursor:zoom-out}
+@media(max-width:650px){
+  .card-save-bar{padding:8px 16px}
+  #imageViewer footer{gap:6px;padding-inline:4px}
+  #imageViewer button{padding:8px}
+  .detail-grid>*{min-width:0}
+}

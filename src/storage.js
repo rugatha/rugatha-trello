@@ -95,16 +95,36 @@ export async function restoreAttachment(boardId, cardId, attachmentId, memberId)
     });
   });
 }
+// REST and the transaction SDK can return map keys in different orders.
+function sameValue(a,b) {
+  if (a===b) return true;
+  if (!a || !b || typeof a!=='object' || typeof b!=='object' || Array.isArray(a)!==Array.isArray(b)) return false;
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length && keys.every(key=>Object.hasOwn(b,key)&&sameValue(a[key],b[key]));
+}
+function matchesStoredField(op,remote,key) {
+  const value=remote[key],expected=op.before[key];
+  if (sameValue(value,expected)) return true;
+  // loadWorkspace supplies defaults that may be absent/null in imported cards.
+  if (value!=null) return false;
+  if (key==='id') return expected===op.path.split('/').at(-1);
+  if (!/\/cards\/[^/]+$/.test(op.path)) return false;
+  if (['description','due'].includes(key)) return expected==='';
+  if (['labels','assigneeIds'].includes(key)) return Array.isArray(expected)&&!expected.length;
+  return ['checklistCount','commentCount','attachmentCount'].includes(key) && expected===0;
+}
 export async function persistWorkspace(before, after, memberId) {
-  const operations = changes(documents(before), documents(after));
+  const beforeDocs = documents(before), afterDocs = documents(after);
+  const operations = changes(beforeDocs, afterDocs);
   // Child-only edits must notify the card listener too.
   const parentPaths = new Set(operations.map(op => op.path));
-  const beforeDocs = documents(before), afterDocs = documents(after);
   for (const op of [...operations]) {
     const match = op.path.match(/^(.*\/cards\/[^/]+)\/(?:checklist|comments|attachments)\/[^/]+$/);
     const path = match?.[1];
     if (path && !parentPaths.has(path) && afterDocs.has(path)) {
-      operations.push({path,before:beforeDocs.get(path),after:afterDocs.get(path),patch:{updatedAt:beforeDocs.get(path)?.updatedAt}});
+      // Only touch the parent's metadata. A teammate editing a different item
+      // also changes updatedAt, but does not conflict with this child edit.
+      operations.push({path,before:beforeDocs.get(path),after:afterDocs.get(path),patch:{}});
       parentPaths.add(path);
     }
   }
@@ -120,8 +140,11 @@ export async function persistWorkspace(before, after, memberId) {
       const snapshot = snapshots[index];
       if (op.before ? !snapshot.exists() : snapshot.exists()) throw new Error('資料已變更，請重新整理後再試');
       const remote = snapshot.data() || {};
+      if (/\/cards\/[^/]+$/.test(op.path) && (remote.archived || remote.deleting)) {
+        throw new Error('牌卡已封存或正在刪除，請重新整理');
+      }
       for (const key of Object.keys(op.patch || op.before || {})) {
-        if (op.before && JSON.stringify(remote[key]) !== JSON.stringify(op.before[key])) {
+        if (op.before && !matchesStoredField(op,remote,key)) {
           throw new Error('其他成員已修改此資料，請重新整理後再試');
         }
       }
@@ -174,7 +197,7 @@ export async function saveBoardLabel(account, boardId, labelId, definition, expe
     const snapshot=await transaction.get(ref),board=snapshot.data();
     if(!snapshot.exists()||board.archived||board.deleting)throw Error('看板已封存、刪除或無法存取');
     const definitions=board.labelDefinitions||{};
-    if(JSON.stringify(definitions[labelId]||null)!==JSON.stringify(expected||null))throw Error('標籤已被其他人修改，請重新開啟標籤管理');
+    if(!sameValue(definitions[labelId]||null,expected||null))throw Error('標籤已被其他人修改，請重新開啟標籤管理');
     if(Object.entries(definitions).some(([id,label])=>id!==labelId&&label.name===definition.name))throw Error('看板已有同名標籤');
     const next={...definitions,[labelId]:{...(definitions[labelId]||{}),name:definition.name.trim(),color:definition.color.toLowerCase()}};
     if(Object.keys(next).length>200)throw Error('每個看板最多 200 個標籤');

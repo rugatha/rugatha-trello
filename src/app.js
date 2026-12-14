@@ -1,7 +1,7 @@
-import {bindCommentComposer,connectNotifications,renderMentionText} from './interactions.js';
-import {clearAttachmentUI,hydrateAttachmentImages,downloadAttachment,bindAttachmentUpload} from './attachment-ui.js';
+import {bindCommentComposer,connectNotifications,renderMentionText} from './interactions.js?v=20261215-card-save';
+import {openImageViewer,clearAttachmentUI,hydrateAttachmentImages,downloadAttachment,bindAttachmentUpload} from './attachment-ui.js?v=20261215-viewer';
 import { listManagementMembers, createManagedBoard, setManagedAssignees, manageContentLifecycle } from './management.js';
-import { loadWorkspace, subscribeWorkspace, persistWorkspace, restoreCard, restoreAttachment, loadDeferredAttachmentArchives, saveBoardLabel } from './storage.js?v=20261022-partial-deadline';
+import { loadWorkspace, subscribeWorkspace, persistWorkspace, restoreCard, restoreAttachment, loadDeferredAttachmentArchives, saveBoardLabel } from './storage.js?v=20261215-card-save';
 import { assignMovedOrderKey } from './order-key.js';
 import {boardLabels,labelColor,labelInk,placeCard,placeChecklist,deadlineDisplay,deadlineFields,bindDeadlineFields} from './card-options.js?v=20261022-checklist-edit';
 // UI rendering, interaction handlers, and workspace state.
@@ -145,6 +145,14 @@ function labelHTML(id) {
   const label=labelOptions()[id];
   return label ? `<span class="tag" style="background:${labelColor(label.color)};color:${labelInk(label.color)}">${esc(label.name)}</span>` : '';
 }
+function setCompletion(card,done){
+  card.done=done;card.completedAt=done?new Date().toISOString():'';
+}
+function boardCompletion(card){
+  if(!canEditCard())return completionMark(card.done);
+  const action=card.done?'標記為未結案':'標記為結案';
+  return `<button type="button" class="completion-toggle ${card.done?'completed':''}" data-complete-card="${esc(card.id)}" aria-pressed="${Boolean(card.done)}" aria-label="${action}：${esc(card.title)}" title="${action}">${card.done?'✓':''}</button>`;
+}
 function completionMark(done,button=false) {
   const attrs=`class="completion-toggle ${done?'completed':''}" ${button?`id="cardCompletion" type="button" aria-pressed="${Boolean(done)}" aria-label="${done?'標記為未結案':'標記為結案'}"`:`role="img" aria-label="${done?'已結案':'未結案'}"`}`;
   return button?`<button ${attrs}>${done?'✓':''}</button>`:`<span ${attrs}>${done?'✓':''}</span>`;
@@ -158,8 +166,18 @@ function attachmentImage(a) {
   if(safeImage(a)) return a.data;
   return safeExternalURL(a.url) && /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(a.type) ? a.url : '';
 }
-function cardHTML(c){const cover=c.attachments.find(a=>a.id===c.coverId&&attachmentImage(a)),checked=c.checklist.filter(t=>t.done).length;return `<article class="card" draggable="true" tabindex="0" role="button" aria-label="開啟卡片：${esc(c.title)}" data-card="${c.id}">${cover?`<img class="cover" ${cover.storagePath?`data-storage-path="${esc(cover.storagePath)}"`:""} src="${esc(attachmentImage(cover))}" loading="lazy" referrerpolicy="no-referrer" alt="${esc(cover.name)}">`:c.demoCover?'<div class="design-cover"><div class="mini-window"><b>MAKE ROOM FOR IDEAS.</b><div class="mini-grid"><i></i><i></i><i></i></div></div></div>':''}<div>${c.labels.map(labelHTML).join('')}</div><div class="card-title"><span class="card-completion">${completionMark(c.done)}</span><span>${esc(c.title)}</span></div>${c.description?`<p class="card-desc">${esc(c.description.slice(0,65))}${c.description.length>65?'…':''}</p>`:''}<div class="card-footer">${c.due?`<span class="due ${overdue(c)?'overdue':''} ${c.done?'done':''}">${c.done?'✓':'◷'} ${esc(c.dueParts?deadlineDisplay(c.due,c.dueParts):formatDate(c.due))}</span>`:''}${c.checklist.length?`<span title="待辦事項">☑ ${checked}/${c.checklist.length}</span>`:''}${c.comments.length?`<span title="留言">☏ ${c.comments.length}</span>`:''}${c.attachments.length?`<span title="附件">♧ ${c.attachments.length}</span>`:''}${c.assignees.length?`<span class="card-assignees" style="--assignee-count:${c.assignees.length}" aria-label="負責人">${c.assignees.map(id=>avatar(state.users.find(u=>u.id===id))).join('')}</span>`:''}</div></article>`}
-function bindBoard(){$$('[data-card]').forEach(el=>{el.onclick=()=>openCard(el.dataset.card);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCard(el.dataset.card)}};el.ondragstart=e=>{dragged=el.dataset.card;e.dataTransfer.setData('text/plain',dragged);e.dataTransfer.effectAllowed='move';el.classList.add('dragging')};el.ondragend=()=>{dragged=null;$$('.drag-over').forEach(e=>e.classList.remove('drag-over'));el.classList.remove('dragging')}});$$('[data-col]').forEach(el=>{el.ondragover=e=>{if(dragged){e.preventDefault();e.dataTransfer.dropEffect='move';el.classList.add('drag-over')}};el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('drag-over')};el.ondrop=e=>{e.preventDefault();if(!dragged||!canEdit())return;const b=board(),c=b.cards.find(c=>c.id===dragged);if(!c)return;const target=e.target.closest('[data-card]');if(target?.dataset.card===c.id){el.classList.remove('drag-over');return}b.cards=b.cards.filter(x=>x.id!==c.id);c.columnId=el.dataset.col;let index=target?b.cards.findIndex(x=>x.id===target.dataset.card):-1;if(index>=0){if(e.clientY>target.getBoundingClientRect().top+target.getBoundingClientRect().height/2)index++;b.cards.splice(index,0,c)}else b.cards.push(c);try{assignMovedOrderKey(b.cards,c)}catch(error){state=structuredClone(baseline);render();toast(error.message);return}save();render()}});$$('[data-add-card]').forEach(el=>el.onclick=()=>createCard(el.dataset.addCard));$$('[data-edit-col]').forEach(el=>el.onclick=()=>editColumn(el.dataset.editCol));$('#addColumn').onclick=()=>editColumn()}
+function cardHTML(c){const cover=c.attachments.find(a=>a.id===c.coverId&&attachmentImage(a)),checked=c.checklist.filter(t=>t.done).length;return `<article class="card" draggable="true" tabindex="0" role="${canEditCard()?'group':'button'}" aria-label="開啟卡片：${esc(c.title)}" data-card="${c.id}">${cover?`<img class="cover" ${cover.storagePath?`data-storage-path="${esc(cover.storagePath)}"`:""} src="${esc(attachmentImage(cover))}" loading="lazy" referrerpolicy="no-referrer" alt="${esc(cover.name)}">`:c.demoCover?'<div class="design-cover"><div class="mini-window"><b>MAKE ROOM FOR IDEAS.</b><div class="mini-grid"><i></i><i></i><i></i></div></div></div>':''}<div>${c.labels.map(labelHTML).join('')}</div><div class="card-title"><span class="card-completion">${boardCompletion(c)}</span><span>${esc(c.title)}</span></div>${c.description?`<p class="card-desc">${esc(c.description.slice(0,65))}${c.description.length>65?'…':''}</p>`:''}<div class="card-footer">${c.due?`<span class="due ${overdue(c)?'overdue':''} ${c.done?'done':''}">${c.done?'✓':'◷'} ${esc(c.dueParts?deadlineDisplay(c.due,c.dueParts):formatDate(c.due))}</span>`:''}${c.checklist.length?`<span title="待辦事項">☑ ${checked}/${c.checklist.length}</span>`:''}${c.comments.length?`<span title="留言">☏ ${c.comments.length}</span>`:''}${c.attachments.length?`<span title="附件">♧ ${c.attachments.length}</span>`:''}${c.assignees.length?`<span class="card-assignees" style="--assignee-count:${c.assignees.length}" aria-label="負責人">${c.assignees.map(id=>avatar(state.users.find(u=>u.id===id))).join('')}</span>`:''}</div></article>`}
+function bindBoard(){
+  $$('[data-complete-card]').forEach(button=>button.onclick=event=>{
+    event.stopPropagation();
+    if(!canEditCard())return;
+    const card=board().cards.find(c=>c.id===button.dataset.completeCard);
+    if(!card)return;
+    setCompletion(card,!card.done);
+    saveCard();render();boardNeedsRender=false;
+    $$('[data-complete-card]').find(el=>el.dataset.completeCard===card.id)?.focus?.({preventScroll:true});
+  });
+  $$('[data-card]').forEach(el=>{el.onclick=()=>openCard(el.dataset.card);el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openCard(el.dataset.card)}};el.ondragstart=e=>{dragged=el.dataset.card;e.dataTransfer.setData('text/plain',dragged);e.dataTransfer.effectAllowed='move';el.classList.add('dragging')};el.ondragend=()=>{dragged=null;flushLiveSync();$$('.drag-over').forEach(e=>e.classList.remove('drag-over'));el.classList.remove('dragging')}});$$('[data-col]').forEach(el=>{el.ondragover=e=>{if(dragged){e.preventDefault();e.dataTransfer.dropEffect='move';el.classList.add('drag-over')}};el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('drag-over')};el.ondrop=e=>{e.preventDefault();if(!dragged||!canEdit())return;const b=board(),c=b.cards.find(c=>c.id===dragged);dragged=null;flushLiveSync();if(!c)return;const target=e.target.closest('[data-card]');if(target?.dataset.card===c.id){el.classList.remove('drag-over');return}b.cards=b.cards.filter(x=>x.id!==c.id);c.columnId=el.dataset.col;let index=target?b.cards.findIndex(x=>x.id===target.dataset.card):-1;if(index>=0){if(e.clientY>target.getBoundingClientRect().top+target.getBoundingClientRect().height/2)index++;b.cards.splice(index,0,c)}else b.cards.push(c);try{assignMovedOrderKey(b.cards,c)}catch(error){state=structuredClone(baseline);render();toast(error.message);return}save();render()}});$$('[data-add-card]').forEach(el=>el.onclick=()=>createCard(el.dataset.addCard));$$('[data-edit-col]').forEach(el=>el.onclick=()=>editColumn(el.dataset.editCol));$('#addColumn').onclick=()=>editColumn()}
 function $$(s,root=document){return [...root.querySelectorAll(s)]}
 
 function requireUser(action){if(me())action();else openUsers()}
@@ -183,6 +201,7 @@ function openUsers(){
 async function applyGoogleAccount(account){
   stopLiveSync();
   saveFailure='';
+  resetCardSave();
   saving=false;
   googleAccount=account;
   connectNotifications(account,{open:openNotification,toast});
@@ -201,7 +220,7 @@ function openLinkedCard(search = window.location?.search || '') {
 }
 window.addEventListener('boardly-auth-changed',event=>applyGoogleAccount(event.detail));
 async function openNotification(item){
-  if(loading || saving)throw new Error('正在同步或儲存，請稍後再開啟通知');
+  if(loading || saving || cardDirty)throw new Error('正在同步或儲存，請稍後再開啟通知');
   if(!googleAccount?.accessboard?.includes(item.boardId))throw new Error('你已無此牌卡的存取權限');
   const actor=googleAccount;
   $('#editor').close();
@@ -257,7 +276,7 @@ function openCopyCard(card) {
     const n=structuredClone(card);n.id=uid();n.title=(n.title.slice(0,146)+'（副本）');n.comments=[];n.assignees=[userId()];n.checklist=n.checklist.map(item=>({...item,done:false,assigneeId:''}));n.attachments=[];n.archivedAttachments=[];n.coverId=null;n.createdAt=new Date().toISOString();n.completedAt=n.done?n.createdAt:'';
     try{sourceBoard.cards=placeCard(sourceBoard.cards,n,$('#copyStage').value,Number($('#copyPosition').value));}
     catch(error){toast(error.message);return false;}
-    save();render();openCard(n.id);toast('正在儲存卡片副本');
+    saveCard();render();openCard(n.id);toast('正在儲存卡片副本');
   });
   const positions=()=>{const column=$('#copyStage').value||card.columnId;const selected=column===card.columnId?sourceBoard.cards.filter(c=>c.columnId===column).findIndex(c=>c.id===card.id)+2:sourceBoard.cards.filter(c=>c.columnId===column).length+1;$('#copyPosition').innerHTML=positionOptions(sourceBoard.cards,column,null,selected);$('#copyPosition').value=String(selected);};
   $('#copyStage').value=card.columnId;$('#copyStage').onchange=positions;positions();
@@ -265,10 +284,10 @@ function openCopyCard(card) {
 function renderLabelControls(card) {
   $('#selectedLabels').innerHTML=card.labels.map(labelHTML).join('')||'<span class="help-note">尚未選取標籤</span>';
   $('#labelOptions').innerHTML=Object.entries(labelOptions()).map(([id])=>`<label class="row"><input type="checkbox" data-label="${esc(id)}" ${card.labels.includes(id)?'checked':''}>${labelHTML(id)}</label>`).join('')||'<p class="help-note">尚無標籤，請先新增。</p>';
-  $$('[data-label]').forEach(el=>el.onchange=()=>{if(!canEdit())return;card.labels=el.checked?[...new Set([...card.labels,el.dataset.label])]:card.labels.filter(id=>id!==el.dataset.label);$('#selectedLabels').innerHTML=card.labels.map(labelHTML).join('')||'<span class="help-note">尚未選取標籤</span>';save();render();});
+  $$('[data-label]').forEach(el=>el.onchange=()=>{if(!canEditCard())return;card.labels=el.checked?[...new Set([...card.labels,el.dataset.label])]:card.labels.filter(id=>id!==el.dataset.label);$('#selectedLabels').innerHTML=card.labels.map(labelHTML).join('')||'<span class="help-note">尚未選取標籤</span>';saveCard();});
 }
 let labelEditExpected=null;
-function canManageLabels(){return !loading&&!saving&&Boolean(baseline)&&Boolean(googleAccount?.memberId)&&!googleAccount.readOnly&&googleAccount.accessboard?.includes(board()?.id)&&!board()?.archived&&!board()?.deleting;}
+function canManageLabels(){return !loading&&!saving&&!cardDirty&&Boolean(baseline)&&Boolean(googleAccount?.memberId)&&!googleAccount.readOnly&&googleAccount.accessboard?.includes(board()?.id)&&!board()?.archived&&!board()?.deleting;}
 function labelManagerOptions(selected='') {
   $('#editLabelSelect').innerHTML='<option value="">＋ 新增標籤</option>'+Object.entries(labelOptions()).map(([id,label])=>`<option value="${esc(id)}">${esc(label.name)}</option>`).join('');
   $('#editLabelSelect').value=selected;
@@ -291,16 +310,59 @@ $('#labelForm').onsubmit=async event=>{
     if(version!==generation||googleAccount!==actor||board()!==target)return;
     target.labelDefinitions=definitions;
     const original=baseline?.boards.find(b=>b.id===target.id);if(original)original.labelDefinitions=structuredClone(definitions);
+    if(liveRead)liveRead.stale=true;
     labelManagerOptions(id);labelEditExpected=structuredClone(definitions[id]);
     $('#labelStatus').textContent='標籤已儲存';render();
     const card=target.cards.find(c=>c.id===currentCard);if(card)renderLabelControls(card);
   }catch(error){if(version===generation)$('#labelStatus').textContent='標籤未儲存：'+error.message;}
   finally{if(version===generation){saving=false;applyPermissions();flushLiveSync();}}
 };
-function createCard(col){requireUser(()=>{simple('新增卡片',`<div class="field"><label for="newCardTitle">卡片標題</label><input id="newCardTitle" class="full" required maxlength="150" placeholder="接下來想完成什麼？"></div>`,()=>{const title=$('#newCardTitle').value.trim();if(!title)return false;const c={id:uid(),title,columnId:col||board().columns[0].id,description:'',labels:[],assignees:[userId()],due:'',done:false,checklist:[],attachments:[],comments:[],createdAt:new Date().toISOString(),orderKey:'z'+Date.now()};board().cards.push(c);save();render();setTimeout(()=>openCard(c.id),0)})})}
-function openCard(id,commentDraft){const c=board().cards.find(x=>x.id===id);if(!c)return;currentCard=id;const d=$('#editor');d.innerHTML=`<div class="modal-head">${completionMark(c.done,true)}<input id="cardTitleInput" class="title-input" aria-label="卡片標題" maxlength="150" value="${esc(c.title)}"><button id="closeCard" aria-label="關閉卡片">✕</button></div><div class="modal-body"><div class="detail-grid"><div><div class="field"><label for="cardDescription">≡ &nbsp; 說明</label><textarea id="cardDescription" placeholder="加入更詳細的說明…">${esc(c.description)}</textarea></div><div class="field"><h3>☑ &nbsp; 待辦清單 <span id="checkCount" class="muted"></span></h3><div id="checklist"></div></div><div class="field"><h3>♧ &nbsp; 附件</h3><div id="attachments"></div><label class="file-label" for="attachmentInput">＋ 上傳附件（不限類型，每檔最多 20 MiB）</label><input id="attachmentInput" type="file" multiple><p id="attachmentStatus" role="status" class="help-note"></p><button id="retryAttachment" type="button" hidden>重試未完成附件</button></div><div class="field"><h3>☏ &nbsp; 留言與討論</h3><form id="commentForm"><textarea id="commentText" aria-label="留言內容" placeholder="分享進度，輸入 @ 標註會員…" aria-autocomplete="list" aria-controls="mentionList" aria-expanded="false" required maxlength="5000" style="min-height:75px"></textarea><div id="mentionList" class="mention-list" role="listbox" aria-label="可標註的會員" hidden></div><p id="commentStatus" role="status" class="help-note"></p><div class="row between" style="margin-top:8px"><span class="small muted">以 ${esc(me()?.name||'尚未登入')} 的身分留言</span><div class="row"><button id="cancelCommentEdit" type="button" hidden>取消編輯</button><button id="submitComment" class="primary">送出留言</button></div></div></form><div id="comments"></div></div></div><div class="detail-side"><div class="field"><label for="cardStage">所在階段</label><select id="cardStage" class="full">${board().columns.map(col=>`<option value="${col.id}" ${c.columnId===col.id?'selected':''}>${esc(col.name)}</option>`).join('')}</select><label for="cardPosition" style="margin-top:10px">牌卡位置</label><select id="cardPosition" class="full"></select><button id="moveCard" type="button" class="pill full" style="margin-top:8px">套用階段與位置</button></div><div class="field"><h3>負責人</h3><button type="button" id="manageAssignees" class="pill">管理負責人</button>${c.assignees.length?c.assignees.map(id=>{const u=state.users.find(user=>user.id===id)||{name:'未知成員'};return `<div class="row" style="margin:8px 0">${avatar(u)}<span>${esc(u.name)}</span></div>`}).join(''):'<p class="help-note">尚未指派負責人</p>'}</div><div class="field">${deadlineFields(c.due,c.dueParts,'card','截止日期')}<label class="row" style="margin-top:10px;font-weight:400"><input id="cardDone" type="checkbox" ${c.done?'checked':''}>已結案</label></div><div class="field"><h3>標籤</h3><div id="selectedLabels" class="selected-labels">${c.labels.map(labelHTML).join('')||'<span class="help-note">尚未選取標籤</span>'}</div><details id="labelPicker" class="label-picker"><summary>選擇標籤</summary><div id="labelOptions" class="label-options">${Object.entries(labelOptions()).map(([key,label])=>`<label class="row"><input type="checkbox" data-label="${esc(key)}" ${c.labels.includes(key)?'checked':''}>${labelHTML(key)}</label>`).join('')||'<p class="help-note">尚無標籤，請先新增。</p>'}</div></details><button id="manageLabels" type="button" class="pill full" style="margin-top:8px">新增／管理標籤</button></div><div class="field"><h3>操作</h3><button id="copyCard" title="副本的負責人預設為你，不保留附件" class="full pill" style="margin-bottom:8px">▣ 複製卡片</button><button id="deleteCard" class="full danger pill">封存卡片</button></div><p class="help-note">變更會自動儲存至 Firebase，請確認上方儲存狀態。<br>建立於 ${formatDate(c.createdAt,true)}</p></div></div></div>`;const update=()=>{save();render()};$('#cardTitleInput').onchange=e=>{const title=e.target.value.trim();if(!title){e.target.value=c.title;toast('標題不可為空');return}c.title=title;update()};$('#cardDescription').onchange=e=>{c.description=e.target.value;update()};$('#cardStage').onchange=()=>renderCardPosition(c);renderCardPosition(c);$('#moveCard').onclick=()=>{if(!canEdit())return;try{board().cards=placeCard(board().cards,c,$('#cardStage').value,Number($('#cardPosition').value));update();renderCardPosition(c);}catch(error){toast(error.message);}};bindDeadlineFields($('[data-deadline-fields="card"]'),c.due,c.dueParts,(parts,due)=>editDeadlineDraft(c,parts,due),flushDeadlineSave);const complete=done=>{if(!canEdit())return;c.done=done;c.completedAt=done?new Date().toISOString():'';$('#cardDone').checked=done;syncCompletionButton(c);update();};$('#cardDone').onchange=e=>complete(e.target.checked);$('#cardCompletion').onclick=()=>complete(!c.done);$('#manageAssignees').onclick=()=>openManagedAssignees(c.id);renderLabelControls(c);$('#manageLabels').onclick=()=>openLabelManager();$('#closeCard').onclick=()=>d.close();$('#deleteCard').onclick=()=>{if(confirm(`封存「${c.title}」？資料會保留於雲端，可由管理員復原。`)){board().archivedCards||=[];board().archivedCards.push({id:c.id,title:c.title,columnId:c.columnId});board().cards=board().cards.filter(x=>x.id!==c.id);update();d.close()}};$('#copyCard').onclick=()=>openCopyCard(c);renderChecklist(c);renderAttachments(c);renderComments(c);
+function createCard(col){requireUser(()=>{simple('新增卡片',`<div class="field"><label for="newCardTitle">卡片標題</label><input id="newCardTitle" class="full" required maxlength="150" placeholder="接下來想完成什麼？"></div>`,()=>{const title=$('#newCardTitle').value.trim();if(!title)return false;const c={id:uid(),title,columnId:col||board().columns[0].id,description:'',labels:[],assignees:[userId()],due:'',done:false,checklist:[],attachments:[],comments:[],createdAt:new Date().toISOString(),orderKey:'z'+Date.now()};board().cards.push(c);saveCard();render();setTimeout(()=>openCard(c.id),0)})})}
+function openCard(id,commentDraft){
+  const c=board()?.cards.find(x=>x.id===id);
+  if(!c)return;
+  currentCard=id;
+  const d=$('#editor');
+  d.innerHTML=`<div class="modal-head">${completionMark(c.done,true)}<input id="cardTitleInput" class="title-input" aria-label="卡片標題" maxlength="150" value="${esc(c.title)}"><button id="closeCard" aria-label="關閉卡片">✕</button></div>
+  <div class="card-save-bar"><span id="cardSaveStatus" role="status" class="grow"></span>
+    <button id="retryCard" type="button" hidden>重試儲存</button>
+    <button id="discardCard" type="button" hidden>放棄變更</button>
+  </div><div class="modal-body"><div class="detail-grid"><div><div class="field"><label for="cardDescription">≡ &nbsp; 說明</label><textarea id="cardDescription" placeholder="加入更詳細的說明…">${esc(c.description)}</textarea></div><div class="field"><h3>☑ &nbsp; 待辦清單 <span id="checkCount" class="muted"></span></h3><div id="checklist"></div></div><div class="field"><h3>♧ &nbsp; 附件</h3><div id="attachments"></div><label class="file-label" for="attachmentInput">＋ 上傳附件（不限類型，每檔最多 20 MiB）</label><input id="attachmentInput" type="file" multiple><p id="attachmentStatus" role="status" class="help-note"></p><button id="retryAttachment" type="button" hidden>重試未完成附件</button></div><div class="field"><h3>☏ &nbsp; 留言與討論</h3><form id="commentForm"><textarea id="commentText" aria-label="留言內容" placeholder="分享進度，輸入 @ 標註會員…" aria-autocomplete="list" aria-controls="mentionList" aria-expanded="false" required maxlength="5000" style="min-height:75px"></textarea><div id="mentionList" class="mention-list" role="listbox" aria-label="可標註的會員" hidden></div><p id="commentStatus" role="status" class="help-note"></p><div class="row between" style="margin-top:8px"><span class="small muted">以 ${esc(me()?.name||'尚未登入')} 的身分留言</span><div class="row"><button id="cancelCommentEdit" type="button" hidden>取消編輯</button><button id="submitComment" class="primary">送出留言</button></div></div></form><div id="comments"></div></div></div><div class="detail-side"><div class="field"><label for="cardStage">所在階段</label><select id="cardStage" class="full">${board().columns.map(col=>`<option value="${col.id}" ${c.columnId===col.id?'selected':''}>${esc(col.name)}</option>`).join('')}</select><label for="cardPosition" style="margin-top:10px">牌卡位置</label><select id="cardPosition" class="full"></select><button id="moveCard" type="button" class="pill full" style="margin-top:8px">套用階段與位置</button></div><div class="field"><h3>負責人</h3><button type="button" id="manageAssignees" class="pill">管理負責人</button>${c.assignees.length?c.assignees.map(id=>{const u=state.users.find(user=>user.id===id)||{name:'未知成員'};return `<div class="row" style="margin:8px 0">${avatar(u)}<span>${esc(u.name)}</span></div>`}).join(''):'<p class="help-note">尚未指派負責人</p>'}</div><div class="field">${deadlineFields(c.due,c.dueParts,'card','截止日期')}<label class="row" style="margin-top:10px;font-weight:400"><input id="cardDone" type="checkbox" ${c.done?'checked':''}>已結案</label></div><div class="field"><h3>標籤</h3><div id="selectedLabels" class="selected-labels">${c.labels.map(labelHTML).join('')||'<span class="help-note">尚未選取標籤</span>'}</div><details id="labelPicker" class="label-picker"><summary>選擇標籤</summary><div id="labelOptions" class="label-options">${Object.entries(labelOptions()).map(([key,label])=>`<label class="row"><input type="checkbox" data-label="${esc(key)}" ${c.labels.includes(key)?'checked':''}>${labelHTML(key)}</label>`).join('')||'<p class="help-note">尚無標籤，請先新增。</p>'}</div></details><button id="manageLabels" type="button" class="pill full" style="margin-top:8px">新增／管理標籤</button></div><div class="field"><h3>操作</h3><button id="copyCard" title="副本的負責人預設為你，不保留附件" class="full pill" style="margin-bottom:8px">▣ 複製卡片</button><button id="deleteCard" class="full danger pill">封存卡片</button></div><p class="help-note">建立於 ${formatDate(c.createdAt,true)}</p></div></div></div>`;
+  bindCardText($('#cardTitleInput'),c,'title');
+  bindCardText($('#cardDescription'),c,'description');
+  $('#cardStage').onchange=()=>renderCardPosition(c);
+  renderCardPosition(c);
+  $('#moveCard').onclick=()=>{
+    if(!canEditCard())return;
+    try{
+      board().cards=placeCard(board().cards,c,$('#cardStage').value,Number($('#cardPosition').value));
+      saveCard();renderCardPosition(c);
+    }catch(error){toast(error.message);}
+  };
+  bindDeadlineFields($('[data-deadline-fields="card"]'),c.due,c.dueParts,(parts,due)=>editDeadlineDraft(c,parts,due),flushCardSave);
+  const complete=done=>{
+    if(!canEditCard())return;
+    setCompletion(c,done);
+    $('#cardDone').checked=done;syncCompletionButton(c);saveCard();
+  };
+  $('#cardDone').onchange=e=>complete(e.target.checked);
+  $('#cardCompletion').onclick=()=>complete(!c.done);
+  $('#manageAssignees').onclick=()=>openManagedAssignees(c.id);
+  renderLabelControls(c);
+  $('#manageLabels').onclick=()=>openLabelManager();
+  $('#closeCard').onclick=()=>{if(!cardError)flushCardSave();d.close();};
+  $('#retryCard').onclick=flushCardSave;
+  $('#discardCard').onclick=discardCardChanges;
+  $('#deleteCard').onclick=()=>{
+    if(!canEdit()||!confirm(`封存「${c.title}」？資料會保留於雲端，可由管理員復原。`))return;
+    board().archivedCards||=[];
+    board().archivedCards.push({id:c.id,title:c.title,columnId:c.columnId});
+    board().cards=board().cards.filter(x=>x.id!==c.id);saveCard();d.close();
+  };
+  $('#copyCard').onclick=()=>openCopyCard(c);
+  renderChecklist(c);renderAttachments(c);renderComments(c);
 const uploadVersion=generation,uploadBoard=board().id;
-const commentComposer=bindCommentComposer({draft:commentDraft,boardId:uploadBoard,cardId:c.id,canEdit:()=>canEdit() && !board()?.archived && !board()?.deleting,isCurrent:()=>uploadVersion===generation,
+const commentComposer=bindCommentComposer({draft:commentDraft,boardId:uploadBoard,cardId:c.id,canCompose:canEditCard,canEdit:()=>canEdit() && !board()?.archived && !board()?.deleting,isCurrent:()=>uploadVersion===generation,
  busy:value=>{if(uploadVersion===generation){saving=value;applyPermissions();}},
  complete:async (commentId,draft)=>{if(uploadVersion!==generation)return;await refreshWorkspace([uploadBoard]);if(googleAccount && board()?.id===uploadBoard && currentCard===c.id){openCard(c.id,draft);const comment=$$('[data-comment-id]').find(el=>el.dataset.commentId===commentId);comment?.scrollIntoView({block:'nearest'});}}});
 $$('[data-edit-comment]').forEach(el=>el.onclick=()=>{const comment=c.comments.find(x=>x.id===el.dataset.editComment);if(comment?.userId===userId())commentComposer.edit(comment);});
@@ -329,9 +391,10 @@ function renderChecklist(c){
     return `<section class="checklist-group" data-check-group="${index}" aria-labelledby="checklistGroup${index}"><div class="checklist-group-heading"><h4 id="checklistGroup${index}">${esc(title)}</h4><span class="muted small">${completed}/${items.length}</span>${manageGroups?`<button type="button" data-rename-checklist="${index}" aria-label="編輯${esc(title)}清單名稱">編輯名稱</button>`:''}</div>${items.length?`<div class="progress"><i style="width:${completed/items.length*100}%"></i></div>`:''}${items.map(renderItem).join('')}<form data-check-add="${index}" class="row checklist-add"><input class="grow" aria-label="新增${esc(title)}項目" placeholder="新增待辦事項…" required maxlength="200"><button aria-label="新增${esc(title)}項目">＋</button></form></section>`;
   }).join('');
   if(manageGroups)$('#checklist').innerHTML+='<details class="checklist-create"><summary>＋ 新增待辦清單</summary><form id="createChecklistForm" class="row checklist-add"><input id="newChecklistName" class="grow" aria-label="待辦清單名稱" placeholder="清單名稱，例如：發文" required maxlength="80"><button type="submit">新增清單</button></form><p id="checklistCreateError" class="danger small" role="alert"></p></details>';
-  const update=()=>{save();render();renderChecklist(c);applyPermissions();};
+  const canManageChecklist=()=>manageGroups&&canEditCard();
+  const update=()=>{saveCard();renderChecklist(c);applyPermissions();};
   if(manageGroups)$('#createChecklistForm').onsubmit=event=>{
-    event.preventDefault();if(!canManage()||!board()||board().archived||board().deleting)return;
+    event.preventDefault();if(!canManageChecklist()||!board()||board().archived||board().deleting)return;
     const name=$('#newChecklistName').value.trim();
     if(!name||name.length>80)return;
     if(sections.some(([existing])=>(existing||'待辦事項')===name)){$('#checklistCreateError').textContent='已有同名待辦清單';return;}
@@ -345,29 +408,30 @@ function renderChecklist(c){
     panel.hidden=!panel.hidden;el.setAttribute('aria-expanded',String(!panel.hidden));el.textContent=panel.hidden?'▸':'▾';
   });
   $$('[data-check-add]').forEach(form=>form.onsubmit=event=>{
-    event.preventDefault();if(!canEdit())return;
+    event.preventDefault();if(!canEditCard())return;
     const input=form.querySelector('input'),text=input.value.trim();if(!text)return;
     const [name,items]=sections[Number(form.dataset.checkAdd)];
     const item={id:uid(),text,done:false};
     if(name)item.group=name;
     if(items[0]?.groupId)item.groupId=items[0].groupId;
     c.checklist=placeChecklist([...c.checklist,item],item.id,name);update();
+    $$('[data-check-add]').find(node=>node.dataset.checkAdd===form.dataset.checkAdd)?.querySelector('input')?.focus?.();
   });
   $$('[data-edit-check]').forEach(el=>el.onclick=()=>{
-    if(!canEdit())return;
+    if(!canEditCard())return;
     const item=c.checklist.find(t=>t.id===el.dataset.editCheck);
     const version=generation;
     simple('編輯待辦事項',`<div class="field"><label for="editChecklistText">待辦事項</label><input id="editChecklistText" class="full" value="${esc(item.text)}" required maxlength="200"></div>`,()=>{
-      if(version!==generation||!canEdit())return false;
+      if(version!==generation||!canEditCard())return false;
       const text=$('#editChecklistText').value.trim();if(!text)return false;
       item.text=text;update();
     });
   });
   $$('[data-rename-checklist]').forEach(el=>el.onclick=()=>{
-    if(!canManage())return;
+    if(!canManageChecklist())return;
     const [oldName]=sections[Number(el.dataset.renameChecklist)],version=generation;
     simple('編輯待辦清單名稱',`<div class="field"><label for="editChecklistName">清單名稱</label><input id="editChecklistName" class="full" value="${esc(oldName||'待辦事項')}" required maxlength="80"></div>`,()=>{
-      if(version!==generation||!canManage())return false;
+      if(version!==generation||!canManageChecklist())return false;
       const name=$('#editChecklistName').value.trim();if(!name||name.length>80)return false;
       if(name!==oldName&&sections.some(([existing])=>(existing||'待辦事項')===name)){toast('已有同名待辦清單');return false;}
       c.checklistGroups=sections.map(([group])=>group===oldName?name:group).filter(Boolean);
@@ -376,18 +440,18 @@ function renderChecklist(c){
   });
   let dragging=null;
   const move=(id,group,before=null)=>{
-    if(!canEdit()||!board()||board().archived||board().deleting)return;
+    if(!canEditCard()||!board()||board().archived||board().deleting)return;
     c.checklist=placeChecklist(c.checklist,id,group,before);update();
   };
   $$('[data-check-drag]').forEach(el=>{
     el.ondragstart=event=>{
-      if(!canEdit()){event.preventDefault();return;}
+      if(!canEditCard()){event.preventDefault();return;}
       dragging=el.dataset.checkDrag;event.stopPropagation();
       event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',dragging);
     };
     el.ondragend=()=>{dragging=null;$$('.checklist-drop-target').forEach(node=>node.classList.remove('checklist-drop-target'));};
     el.onkeydown=event=>{
-      if(!['ArrowUp','ArrowDown'].includes(event.key)||!canEdit())return;
+      if(!['ArrowUp','ArrowDown'].includes(event.key)||!canEditCard())return;
       event.preventDefault();
       const item=c.checklist.find(t=>t.id===el.dataset.checkDrag),group=String(item.group||'').trim();
       const siblings=c.checklist.filter(t=>String(t.group||'').trim()===group),index=siblings.indexOf(item);
@@ -397,7 +461,7 @@ function renderChecklist(c){
     };
   });
   $$('[data-check-group]').forEach(el=>{
-    el.ondragover=event=>{if(!dragging||!canEdit())return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';el.classList.add('checklist-drop-target');};
+    el.ondragover=event=>{if(!dragging||!canEditCard())return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';el.classList.add('checklist-drop-target');};
     el.ondragleave=()=>el.classList.remove('checklist-drop-target');
     el.ondrop=event=>{
       if(!dragging)return;event.preventDefault();event.stopPropagation();
@@ -412,39 +476,64 @@ function renderChecklist(c){
       move(id,sections[Number(el.dataset.checkGroup)][0],before);
     };
   });
-  $$('[data-check]').forEach(el=>el.onchange=()=>{if(!canEdit())return;c.checklist.find(t=>t.id===el.dataset.check).done=el.checked;update();});
-  $$('[data-remove-check]').forEach(el=>el.onclick=()=>{if(!canEdit())return;c.checklist=c.checklist.filter(t=>t.id!==el.dataset.removeCheck);update();});
+  $$('[data-check]').forEach(el=>el.onchange=()=>{
+    if(!canEditCard())return;
+    const item=c.checklist.find(t=>t.id===el.dataset.check);
+    item.done=el.checked;
+    // Keep focus, expanded details and unsubmitted text in other groups intact.
+    el.closest?.('.check-item')?.classList.toggle('checked',item.done);
+    const group=el.closest?.('[data-check-group]');
+    if(group){
+      const items=sections[Number(group.dataset.checkGroup)][1];
+      const completed=items.filter(t=>t.done).length;
+      group.querySelector('.checklist-group-heading span').textContent=completed+'/'+items.length;
+      group.querySelector('.progress i').style.width=completed/items.length*100+'%';
+    }
+    $('#checkCount').textContent=c.checklist.filter(t=>t.done).length+'/'+c.checklist.length;
+    saveCard();
+  });
+  $$('[data-remove-check]').forEach(el=>el.onclick=()=>{if(!canEditCard())return;c.checklist=c.checklist.filter(t=>t.id!==el.dataset.removeCheck);update();});
   $$('[data-deadline-fields]').forEach(root=>{
     const item=c.checklist.find(t=>t.id===root.dataset.deadlineFields);
-    if(item)bindDeadlineFields(root,item.due,item.dueParts,(parts,due)=>editDeadlineDraft(item,parts,due),flushDeadlineSave);
+    if(item)bindDeadlineFields(root,item.due,item.dueParts,(parts,due)=>editDeadlineDraft(item,parts,due),flushCardSave);
   });
   $$('[data-check-assignee]').forEach(el=>el.onchange=()=>{
-    if(!canEdit())return;
+    if(!canEditCard())return;
     if(el.value&&!c.assignees.includes(el.value)){toast('只能選擇此牌卡的負責人');return;}
-    c.checklist.find(t=>t.id===el.dataset.checkAssignee).assigneeId=el.value;update();
+    c.checklist.find(t=>t.id===el.dataset.checkAssignee).assigneeId=el.value;saveCard();
   });
+}
+async function openAttachment(a){
+  if(a.storagePath)return downloadAttachment(a);
+  const link=document.createElement('a');
+  if(a.url){
+    if(!safeExternalURL(a.url))throw Error('附件連結無效');
+    link.href=a.url;link.target='_blank';link.rel='noopener noreferrer';
+  }else{link.href=a.data;link.download=a.name;}
+  link.click();
 }
 function renderAttachments(c) {
   $('#attachments').innerHTML=c.attachments.map(a=>`<div class="attachment">
-    ${attachmentImage(a)?`<img ${a.storagePath?`data-storage-path="${esc(a.storagePath)}"`:""} src="${esc(attachmentImage(a))}" alt="${esc(a.name)}" loading="lazy" referrerpolicy="no-referrer">`:'<span style="font-size:24px">▤</span>'}
-    <div class="grow"><button data-download="${a.id}" class="attachment-link">${esc(a.name)}</button>
+    ${attachmentImage(a)?`<button type="button" class="attachment-preview" data-preview="${esc(a.id)}" aria-label="檢視圖片：${esc(a.name)}"><img ${a.storagePath?`data-storage-path="${esc(a.storagePath)}"`:""} src="${esc(attachmentImage(a))}" alt="${esc(a.name)}" loading="lazy" referrerpolicy="no-referrer"></button>`:'<span style="font-size:24px">▤</span>'}
+    <div class="grow"><button data-download="${esc(a.id)}" class="attachment-link">${esc(a.name)}</button>
     <div class="small muted">${a.storagePath?'Firebase Storage · '+(a.size/1024).toFixed(1)+' KB':a.url?'原始附件連結 · 可能需要登入來源網站':(a.size/1024).toFixed(1)+' KB'}
-    ${attachmentImage(a)?`<button data-cover="${a.id}" class="small">${c.coverId===a.id?'✓ 取消封面':'設為封面'}</button>`:''}</div></div>
-    <button data-remove-file="${a.id}" aria-label="封存附件">×</button></div>`).join('');
+    ${attachmentImage(a)?`<button data-cover="${esc(a.id)}" class="small">${c.coverId===a.id?'✓ 取消封面':'設為封面'}</button>`:''}</div></div>
+    <button data-remove-file="${esc(a.id)}" aria-label="封存附件">×</button></div>`).join('');
   $$('[data-cover]').forEach(el=>el.onclick=()=>{
-    c.coverId=c.coverId===el.dataset.cover?null:el.dataset.cover;c.demoCover=false;save();render();renderAttachments(c);applyPermissions();
+    c.coverId=c.coverId===el.dataset.cover?null:el.dataset.cover;c.demoCover=false;saveCard();renderAttachments(c);applyPermissions();
   });
   hydrateAttachmentImages();
+  $$('[data-preview]').forEach(el=>el.onclick=()=>{
+    const images=c.attachments.filter(attachmentImage).map(a=>({...a,src:attachmentImage(a)}));
+    openImageViewer(images,images.findIndex(a=>a.id===el.dataset.preview),openAttachment);
+  });
   $$('[data-download]').forEach(el=>el.onclick=async()=>{
-    const a=c.attachments.find(a=>a.id===el.dataset.download),link=document.createElement('a');
-    if(a.storagePath){try{await downloadAttachment(a);}catch(error){toast('下載失敗：'+error.message);}return;}
-    if(a.url){if(!safeExternalURL(a.url))return;link.href=a.url;link.target='_blank';link.rel='noopener noreferrer';}
-    else{link.href=a.data;link.download=a.name;}
-    link.click();
+    try{await openAttachment(c.attachments.find(a=>a.id===el.dataset.download));}
+    catch(error){toast('下載失敗：'+error.message);}
   });
   $$('[data-remove-file]').forEach(el=>el.onclick=()=>{
     if(!confirm('封存此附件？可從封存項目復原。'))return;const file=c.attachments.find(a=>a.id===el.dataset.removeFile);c.archivedAttachments||=[];c.archivedAttachments.push({id:file.id,name:file.name});c.attachments=c.attachments.filter(a=>a.id!==el.dataset.removeFile);
-    save();render();renderAttachments(c);applyPermissions();
+    saveCard();renderAttachments(c);applyPermissions();
   });
 }
 function renderComments(c){$('#comments').innerHTML=[...c.comments].reverse().map(x=>{const user=state.users.find(u=>u.id===x.userId),name=user?.name||'未知成員';return `<div class="comment" data-comment-id="${esc(x.id)}" tabindex="-1">${avatar(user)}<div class="grow"><strong class="small">${esc(name)}</strong><time datetime="${esc(x.at)}">${formatDate(x.at,true)}</time>${x.editedAt?'<span class="small muted">（已編輯）</span>':''}<div data-comment-body="${esc(x.id)}"></div>${x.userId===userId()?`<div class="row comment-actions"><button type="button" data-edit-comment="${esc(x.id)}">編輯</button><button type="button" data-delete-comment="${esc(x.id)}" class="danger">刪除</button></div>`:''}</div></div>`}).join('');$$('[data-comment-body]').forEach(el=>{const comment=c.comments.find(x=>x.id===el.dataset.commentBody);el.append(renderMentionText(comment.text,comment.mentions));})}
@@ -512,30 +601,70 @@ async function restoreArchived(type,id,cardId){
     }
   }
 }
-$('#editor').onclose=()=>{flushDeadlineSave();const id=currentCard;currentCard=null;const source=$$('[data-card]').find(el=>el.dataset.card===id);if(source)source.focus?.();else $('#quickCreate').focus?.();flushLiveSync()};$('#currentUser').onclick=openUsers;$('#membersBtn').onclick=openUsers;$('#inviteBtn').onclick=openUsers;$('#closeUser').onclick=()=>$('#userDialog').close();$('#addBoard').onclick=()=>editBoard(true);$('#editBoard').onclick=()=>editBoard();$('#starBoard').onclick=toggleBoardStar;$('#quickCreate').onclick=()=>createCard();$('#workspaceNav').onclick=()=>{state.activeBoard=null;if(baseline)baseline.activeBoard=null;mine=false;$('#search').value='';$('#dueFilter').value='all';render()};$('#search').oninput=render;$('#mineFilter').onclick=()=>requireUser(()=>{mine=!mine;render()});$('#dueFilter').onchange=render;$('#clearFilters').onclick=()=>{mine=false;$('#search').value='';$('#dueFilter').value='all';render()};
-let deadlineSaveTimer=null,deadlineSavePending=false;
+$('#editor').onclose=()=>{
+  if(!cardError)flushCardSave();
+  if($('#editor').open)return; // A close event can arrive after a quick reopen.
+  const id=currentCard;currentCard=null;
+  if(boardNeedsRender){boardNeedsRender=false;render();}
+  const source=$$('[data-card]').find(el=>el.dataset.card===id);
+  if(source)source.focus?.({preventScroll:true});else $('#quickCreate').focus?.();
+  flushLiveSync();
+};
+$('#currentUser').onclick=openUsers;$('#membersBtn').onclick=openUsers;$('#inviteBtn').onclick=openUsers;$('#closeUser').onclick=()=>$('#userDialog').close();$('#addBoard').onclick=()=>editBoard(true);$('#editBoard').onclick=()=>editBoard();$('#starBoard').onclick=toggleBoardStar;$('#quickCreate').onclick=()=>createCard();$('#workspaceNav').onclick=()=>{state.activeBoard=null;if(baseline)baseline.activeBoard=null;mine=false;$('#search').value='';$('#dueFilter').value='all';render()};$('#search').oninput=render;$('#mineFilter').onclick=()=>requireUser(()=>{mine=!mine;render()});$('#dueFilter').onchange=render;$('#clearFilters').onclick=()=>{mine=false;$('#search').value='';$('#dueFilter').value='all';render()};
+let cardTimer=null,cardDirty=false,cardSaving=false,cardError='',boardNeedsRender=false;
 let baseline=null, loading=false, saving=false, generation=0, saveFailure='', lifecycleDialog=false, assigneeDialog=false;
-let stopSubscription=null, livePending=false, liveTimer=null, liveBoards=new Set();
+let stopSubscription=null, liveRead=null, livePending=false, liveTimer=null, liveBoards=new Set();
 function stopLiveSync(){
   stopSubscription?.();stopSubscription=null;
-  clearTimeout(liveTimer);liveTimer=null;livePending=false;liveBoards.clear();
+  clearTimeout(liveTimer);liveTimer=null;liveRead=null;livePending=false;liveBoards.clear();
+}
+function liveSyncBlocked(){
+  return saving||loading||cardDirty||dragged||boardOrderSaving||
+    ['editor','simpleDialog','archiveDialog','boardOrderDialog','labelsDialog'].some(id=>$('#'+id).open);
 }
 function flushLiveSync(){
-  if(!livePending||liveTimer||saving||loading||deadlineSavePending||$('#editor').open||$('#simpleDialog').open||$('#archiveDialog').open||$('#boardOrderDialog').open||$('#labelsDialog').open||boardOrderSaving)return;
-  liveTimer=setTimeout(()=>{
-    liveTimer=null;
-    if(saving||loading||$('#editor').open||$('#simpleDialog').open||$('#archiveDialog').open||$('#boardOrderDialog').open||$('#labelsDialog').open||boardOrderSaving)return;
-    const boardIds=[...liveBoards];
-    livePending=false;liveBoards.clear();
-    refreshWorkspace(boardIds.length?boardIds:null);
-  },250);
+  if(!livePending||liveTimer||liveRead||liveSyncBlocked())return;
+  liveTimer=setTimeout(readLiveBoards,250);
+}
+async function readLiveBoards(){
+  liveTimer=null;
+  if(liveSyncBlocked()||!livePending)return;
+  const ids=[...liveBoards],version=generation,original=baseline;
+  livePending=false;liveBoards.clear();
+  // Background reads must not disable the UI. Never apply a response over a
+  // newer commit, an open editor or another workspace.
+  const request=liveRead={stale:false};
+  try{
+    const loaded=await loadWorkspace(googleAccount,{previous:state,boardIds:ids.length?ids:undefined});
+    if(version!==generation||request!==liveRead)return;
+    if(request.stale||original!==baseline||liveSyncBlocked()){
+      livePending=true;ids.forEach(id=>liveBoards.add(id));return;
+    }
+    loaded.activeBoard=loaded.boards.some(b=>b.id===state.activeBoard)?state.activeBoard:null;
+    state=loaded;baseline=structuredClone(state);render();syncStatus('已從 Firebase 載入');
+  }catch(error){
+    if(version!==generation||request!==liveRead)return;
+    if(error.code==='permission-denied'){
+      applyGoogleAccount({...googleAccount,workspaceRole:null,roster:[]});
+      syncStatus('看板存取權限已變更，已清除內容；請重新整理確認最新權限');
+    }else if(!saving&&!cardDirty)syncStatus('同步失敗：'+error.message+'；請重新整理重試');
+  }finally{
+    if(request===liveRead){liveRead=null;flushLiveSync();}
+  }
 }
 function queueLiveSync(boardId){livePending=true;if(boardId)liveBoards.add(boardId);flushLiveSync()}
 let managementRequest=0,managementLoading=false;
 $('#simpleDialog').onclose=()=>{managementRequest++;managementLoading=false;flushLiveSync()};
 $('#archiveDialog').onclose=()=>{archiveRequest++;flushLiveSync()};
 $('#boardOrderDialog').onclose=()=>{flushLiveSync();$('#sortBoards').focus?.()};
-function canEdit(){return !loading && !saving && Boolean(baseline) && ['admin','owner','editor'].includes(googleAccount?.workspaceRole)}
+function hasEditAccess(){
+  return !loading && Boolean(baseline) && !googleAccount?.readOnly && ['admin','owner','editor'].includes(googleAccount?.workspaceRole);
+}
+function canEdit(){return hasEditAccess() && !saving && !cardDirty;}
+function canEditCard(){
+  const target=board();
+  return hasEditAccess() && (!saving||cardSaving) && Boolean(target) && !target.archived && !target.deleting;
+}
 function canManage(){return canEdit() && ['admin','owner'].includes(googleAccount?.workspaceRole)}
 function canAdmin(){return canEdit() && googleAccount?.workspaceRole==='admin'}
 function openLifecycle(action,cardId){
@@ -655,8 +784,9 @@ function renderEmpty(){
 }
 function applyPermissions(){
   const edit=canEdit() && Boolean(board()) && !board().archived && !board().deleting;
-  const reason=loading?'正在載入，請稍候。':saving?'正在儲存，完成後可繼續編輯。':!googleAccount?'請先使用 Google 登入。':!googleAccount.memberId?'尚未取得工作空間權限；請聯絡 Admin／Owner 核准。':!board()?'沒有可存取的看板；請聯絡 Admin／Owner 調整看板權限。':!edit?'目前為唯讀：可閱讀與下載；編輯需 Admin／Owner／Editor 權限。':'';
-  $('#permissionNotice').textContent=reason;
+  const cardEdit=canEditCard();
+  const reason=cardError?'牌卡變更尚未儲存，請重試或放棄變更。':cardSaving||cardDirty?'牌卡正在自動儲存，可繼續編輯。':loading?'正在載入，請稍候。':saving?'正在儲存，完成後可繼續編輯。':!googleAccount?'請先使用 Google 登入。':!googleAccount.memberId?'尚未取得工作空間權限；請聯絡 Admin／Owner 核准。':!board()?'沒有可存取的看板；請聯絡 Admin／Owner 調整看板權限。':!edit?'目前為唯讀：可閱讀與下載；編輯需 Admin／Owner／Editor 權限。':'';
+  $('#permissionNotice').textContent=cardSaving?'':reason;
   $('#search').disabled=!board();
   $('#mineFilter').disabled=!googleAccount?.memberId;
   $('#mineFilter').setAttribute?.('aria-pressed',String(mine));
@@ -667,17 +797,20 @@ function applyPermissions(){
   if($('#archiveBoard'))$('#archiveBoard').disabled=!canAdmin() || Boolean(board()?.deleting);
   if($('#deleteBoard'))$('#deleteBoard').disabled=!canAdmin() || !board()?.archived;
   if(board()?.archived || board()?.deleting)$('#permissionNotice').textContent=board().deleting?'此看板正在永久刪除中；Admin 可重試完成清理。':'此看板已封存；Admin 可復原或永久刪除。';
-  $('#sortBoards').disabled=loading||saving||!googleAccount?.memberId||state.boards.length<2;
+  $('#sortBoards').disabled=loading||saving||cardDirty||!googleAccount?.memberId||state.boards.length<2;
   $('#addBoard').disabled=!canManage();$('#addBoard').title='Admin／Owner 可建立看板並選擇授權會員';
   $$('.card').forEach(el=>el.draggable=edit);
-  $$('[data-check-drag]').forEach(el=>el.draggable=edit);
+  $$('[data-complete-card]').forEach(el=>el.disabled=!cardEdit);
+  $$('[data-check-drag]').forEach(el=>el.draggable=cardEdit);
   $$('#editor input, #editor textarea, #editor select, #editor button').forEach(el=>{
-    if(el.id!=='closeCard'&&!el.hasAttribute('data-download'))el.disabled=!edit;
+    if(el.id==='closeCard'||el.hasAttribute('data-download')||el.hasAttribute('data-preview')||el.hasAttribute('data-check-toggle'))return;
+    // Uploads, comments and management operations reload the workspace. Wait
+    // for acknowledged changes before starting any of those operations.
+    const exclusive=el.matches('#submitComment,[data-edit-comment],[data-delete-comment],#attachmentInput,#retryAttachment,#manageAssignees,#copyCard,#deleteCard');
+    el.disabled=exclusive?!edit:!cardEdit;
   });
-  $$('[data-check-toggle]').forEach(el=>el.disabled=false);
-  if($('#createChecklistForm'))$$('#createChecklistForm input, #createChecklistForm button').forEach(el=>el.disabled=!edit||!canManage());
-  $$('#editor [data-deadline-part], #editor [data-clear-deadline]').forEach(el=>el.disabled=!canEditDeadlineDraft());
-  if($('#labelPicker'))$('#labelPicker').hidden=!edit;
+  if($('#labelPicker'))$('#labelPicker').hidden=!cardEdit;
+  showCardSaveStatus();
   if($('#manageLabels'))$('#manageLabels').disabled=!canManageLabels();
   $$('#labelsDialog input, #labelsDialog select, #saveLabel').forEach(el=>el.disabled=!canManageLabels());
   $('#closeLabels').disabled=saving;
@@ -685,16 +818,16 @@ function applyPermissions(){
   if($('#manageAssignees'))$('#manageAssignees').disabled=!edit;
   if($('#managementSubmit'))$('#managementSubmit').disabled=managementLoading||(lifecycleDialog?!canAdmin():assigneeDialog?!edit:!canManage());
   if($('#deleteColumn'))$('#deleteColumn').disabled=!['admin','owner'].includes(googleAccount?.workspaceRole);
-  $('#refreshWorkspace').disabled=loading||saving;
-  $('#archiveBtn').disabled=loading||saving||!board();
-  $('#simpleDialog').inert=saving;
+  $('#refreshWorkspace').disabled=loading||saving||cardDirty;
+  $('#archiveBtn').disabled=loading||saving||cardDirty||!board();
+  $('#simpleDialog').inert=saving&&!cardSaving;
   if((board()?.archived || board()?.deleting) && !lifecycleDialog)$$('#simpleDialog input, #simpleDialog textarea, #simpleDialog select, #simpleDialog button[type="submit"]').forEach(el=>el.disabled=true);
   if(lifecycleDialog)$$('#simpleDialog input, #simpleDialog button[type="submit"]').forEach(el=>el.disabled=!canAdmin());
   $$('[data-delete-card]').forEach(el=>el.disabled=!canAdmin());
 }
 function syncStatus(message){$('#syncStatus').textContent=saveFailure?`${saveFailure}；${message}`:message;}
 function clearWorkspaceDialogs(){
-  clearTimeout(deadlineSaveTimer);deadlineSavePending=false;
+  resetCardSave();
   clearAttachmentUI();
   managementRequest++;managementLoading=false;
   currentCard=null;dragged=null;
@@ -706,7 +839,7 @@ async function refreshWorkspace(boardIds=null,preferredBoard=null){
   const version=++generation,account=googleAccount,active=preferredBoard||state.activeBoard,previous=state;
   const partial=Boolean(boardIds?.length && previous.boards.length);
   let refreshed=false;
-  clearTimeout(liveTimer);liveTimer=null;livePending=false;liveBoards.clear();
+  clearTimeout(liveTimer);liveTimer=null;liveRead=null;livePending=false;liveBoards.clear();
   baseline=null;loading=true;
   if(!partial){
     state={version:1,boards:[],users:account?.roster||[]};
@@ -717,7 +850,8 @@ async function refreshWorkspace(boardIds=null,preferredBoard=null){
   try{
     const loaded=await loadWorkspace(account,boardIds?{previous,boardIds}:undefined);
     if(version!==generation)return;
-    state=loaded;state.activeBoard=loaded.boards.some(b=>b.id===active)?active:null;
+    const selected=partial&&!preferredBoard?state.activeBoard:active;
+    state=loaded;state.activeBoard=loaded.boards.some(b=>b.id===selected)?selected:null;
     baseline=structuredClone(state);refreshed=true;syncStatus('已從 Firebase 載入');
     if(!stopSubscription)stopSubscription=subscribeWorkspace(account,queueLiveSync,error=>{
       if(googleAccount!==account)return;
@@ -735,26 +869,83 @@ async function refreshWorkspace(boardIds=null,preferredBoard=null){
     }else if(partial){state=previous;baseline=structuredClone(previous);}
     syncStatus('讀取失敗：'+error.message+'；請重新整理重試');
   }}
-  finally{if(version===generation){loading=false;render();flushLiveSync();}}
+  finally{if(version===generation){
+    loading=false;render();
+    // A card opened during a manual refresh still points at the old
+    // objects. Rebind its handlers before enabling edits on the new workspace.
+    if(partial&&refreshed&&$('#editor').open){
+      if(board()?.cards.some(card=>card.id===currentCard))openCard(currentCard);
+      else $('#editor').close();
+    }
+    flushLiveSync();
+  }}
   return version===generation && refreshed;
 }
-function canEditDeadlineDraft(){return !loading&&Boolean(baseline)&&['admin','owner','editor'].includes(googleAccount?.workspaceRole)&&Boolean(board())&&!board().archived&&!board().deleting;}
+function resetCardSave(){
+  clearTimeout(cardTimer);
+  cardTimer=null;cardSaving=false;cardDirty=false;cardError='';boardNeedsRender=false;
+  showCardSaveStatus();
+}
+function showCardSaveStatus(){
+  const status=$('#cardSaveStatus');
+  if(status){
+    status.textContent=cardError|| (cardSaving?'正在儲存…':cardDirty?'待儲存…':loading?'正在載入…':canEditCard()?'已同步至 Firebase':'');
+    status.classList.toggle('danger',Boolean(cardError));
+  }
+  for(const id of ['retryCard','discardCard','retryBoardChanges','discardBoardChanges']){
+    const button=$('#'+id);
+    if(button){button.hidden=!cardError;button.disabled=!cardError||saving;}
+  }
+}
+function discardCardChanges(){
+  if(!cardError||saving||!confirm('放棄本頁所有尚未儲存的牌卡變更，重新載入 Firebase 資料？'))return;
+  saveFailure='';resetCardSave();refreshWorkspace();
+}
+$('#retryBoardChanges').onclick=()=>{if(cardError)flushCardSave();};
+$('#discardBoardChanges').onclick=discardCardChanges;
+function bindCardText(input,card,key){
+  const update=event=>{
+    if(!canEditCard()||event.isComposing)return;
+    const value=key==='title'?event.target.value.trim():event.target.value;
+    if(key==='title'&&!value)return;
+    if(value!==card[key]){card[key]=value;scheduleCardSave();}
+  };
+  input.oninput=update;
+  input.oncompositionend=update;
+  input.onchange=event=>{
+    update(event);
+    if(key==='title'){
+      if(!event.target.value.trim())toast('標題不可為空');
+      event.target.value=card.title;
+    }
+    flushCardSave();
+  };
+}
 function editDeadlineDraft(target,parts,due){
-  if(!canEditDeadlineDraft())return;
-  target.dueParts=parts;target.due=due;deadlineSavePending=true;
-  clearTimeout(deadlineSaveTimer);deadlineSaveTimer=setTimeout(flushDeadlineSave,350);
+  if(!canEditCard())return;
+  target.dueParts=parts;target.due=due;scheduleCardSave();
 }
-function flushDeadlineSave(){
-  clearTimeout(deadlineSaveTimer);deadlineSaveTimer=null;
-  if(!deadlineSavePending||saving||loading)return;
-  if(!canEditDeadlineDraft()){deadlineSavePending=false;return;}
-  deadlineSavePending=false;return save(true);
+function scheduleCardSave(){
+  clearTimeout(cardTimer);cardDirty=true;boardNeedsRender=true;
+  showCardSaveStatus();
+  cardTimer=setTimeout(flushCardSave,450);
 }
-async function save(deadlineOnly=false){
-  if(!canEdit()){if(baseline){state=structuredClone(baseline);render();}return;}
+function saveCard(){
+  if(!canEditCard())return;
+  cardDirty=true;boardNeedsRender=true;
+  return flushCardSave();
+}
+function flushCardSave(){
+  clearTimeout(cardTimer);cardTimer=null;
+  if(!cardDirty||saving||!hasEditAccess())return;
+  return save(true);
+}
+async function save(cardWrite=false){
+  if(saving||!hasEditAccess()||(!cardWrite&&cardDirty))return;
   const version=generation,before=baseline,after=structuredClone(state);
-  clearTimeout(deadlineSaveTimer);deadlineSavePending=false;
-  saveFailure='';
+  // One immutable snapshot per transaction. New input keeps mutating state,
+  // never the snapshot that will become the next acknowledged baseline.
+  cardDirty=false;cardSaving=cardWrite;cardError='';saveFailure='';
   saving=true;applyPermissions();syncStatus('正在儲存至 Firebase…');
   try{
     const committedCards=await persistWorkspace(before,after,userId());
@@ -765,21 +956,36 @@ async function save(deadlineOnly=false){
         if(card){card.updatedBy=userId();card.updatedAt=updatedAt;if(createdBy)card.createdBy=createdBy;}
       }
     }
-    baseline=after;syncStatus('已儲存至 Firebase');
+    after.activeBoard=state.activeBoard;
+    baseline=after;
+    if(!cardDirty)syncStatus('已儲存至 Firebase');
   }catch(error){
     if(version!==generation)return;
-    if(deadlineOnly){deadlineSavePending=true;saveFailure='日期輸入已保留，尚未儲存：'+error.message;syncStatus('離開欄位可重試');return;}
+    if(cardWrite){
+      clearTimeout(cardTimer);cardTimer=null;cardDirty=true;
+      cardError='輸入已保留在此頁，尚未儲存：'+error.message;
+      syncStatus(cardError);return;
+    }
     state=structuredClone(before);$('#editor').close();$('#simpleDialog').close();
     saveFailure='上次儲存失敗，變更未寫入：'+error.message;
     syncStatus('畫面已還原');toast('未儲存，請重新整理後再試');
-  }finally{if(version===generation){saving=false;render();applyPermissions();if(!saveFailure)flushDeadlineSave();flushLiveSync();}}
+  }finally{
+    if(version===generation){
+      saving=false;cardSaving=false;
+      if(cardDirty&&!cardError)flushCardSave();
+      else {
+        if(cardWrite)applyPermissions();else render();
+        flushLiveSync();
+      }
+    }
+  }
 }
-// Block mutations while a write is in flight; navigation/account controls stay usable.
+// Only ordinary card edits may join an in-flight card save.
 document.addEventListener('click',event=>{
   const target=event.target.closest('#quickCreate,#editBoard,#starBoard,#addBoard,#addColumn,[data-add-card],[data-edit-col],[data-remove-check],[data-remove-file],[data-cover],#copyCard,#moveCard,#cardCompletion,#deleteCard,#deleteColumn,#deleteBoard');
-  if(target&&!canEdit()){event.preventDefault();event.stopImmediatePropagation();}
+  if(target && !(target.closest('#editor')?canEditCard():canEdit())){event.preventDefault();event.stopImmediatePropagation();}
 },true);
-window.addEventListener('beforeunload',event=>{flushDeadlineSave();if(saving||deadlineSavePending){event.preventDefault();event.returnValue='';}});
+window.addEventListener('beforeunload',event=>{if(!cardError)flushCardSave();if(saving||cardDirty){event.preventDefault();event.returnValue='';}});
 $('#refreshWorkspace').onclick=()=>{saveFailure='';return window.boardlyGoogleAuth?.refreshMembership
   ?window.boardlyGoogleAuth.refreshMembership():refreshWorkspace();};
 $('#archiveBtn').onclick=showArchive;

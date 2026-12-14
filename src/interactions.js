@@ -21,7 +21,7 @@ export function renderMentionText(text,mentions) {
   }
   return p;
 }
-export function bindCommentComposer({boardId,cardId,canEdit,isCurrent,busy,complete,draft}) {
+export function bindCommentComposer({boardId,cardId,canEdit,canCompose=canEdit,isCurrent,busy,complete,draft}) {
   const input=$('#commentText'),form=$('#commentForm'),list=$('#mentionList'),status=$('#commentStatus');
   const cancelButton=$('#cancelCommentEdit'),submitButton=$('#submitComment');
   let members=null,mentions=draft?.mentions||[],previous=draft?.text||'',selected=0,options=[],active=null,pending=null,fetching=null,editing=null,savedDraft=null;
@@ -33,7 +33,7 @@ export function bindCommentComposer({boardId,cardId,canEdit,isCurrent,busy,compl
   const hide=()=>{list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=null;};
   const load=()=>fetching ||= call('listMentionMembers',{boardId,cardId}).then(result=>{members=result.members;return members;}).catch(error=>{fetching=null;throw error;});
   const choose=member=>{
-    if(!active || !canEdit())return;
+    if(!active || !canCompose())return;
     const {start,end}=active,label=member.name,token='@'+label;
     const next=input.value.slice(0,start)+token+' '+input.value.slice(end);
     mentions=moveMentions(input.value,next,mentions);
@@ -52,7 +52,7 @@ export function bindCommentComposer({boardId,cardId,canEdit,isCurrent,busy,compl
     if(options.length)input.setAttribute('aria-activedescendant',`mention-option-${selected}`);else input.removeAttribute('aria-activedescendant');
   };
   const suggest=async()=>{
-    if(!canEdit()){hide();return;}
+    if(!canCompose()){hide();return;}
     const request=mentionQuery(input.value,input.selectionStart,mentions);
     if(!request){hide();return;}
     try {
@@ -85,7 +85,7 @@ export function bindCommentComposer({boardId,cardId,canEdit,isCurrent,busy,compl
     }catch(error){if(isCurrent()){status.textContent='留言未確認送出，可重試：'+error.message;if(error.code==='functions/failed-precondition'){members=null;fetching=null;}}}
     finally{if(isCurrent())busy(false);}
   };
-  cancelButton.onclick=()=>{if(!canEdit())return;hide();reset();status.textContent='已取消編輯';};
+  cancelButton.onclick=()=>{if(!canCompose())return;hide();reset();status.textContent='已取消編輯';};
   return {
     edit(comment){
       if(!canEdit())return;

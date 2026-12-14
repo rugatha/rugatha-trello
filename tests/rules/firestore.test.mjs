@@ -471,3 +471,26 @@ test('retired Viewer cannot read workspace content or update its membership',asy
  await assertFails(getDocs(collection(db,board+'/cards')));
  await assertFails(updateDoc(doc(db,root+'/members/retired-viewer'),{name:'Changed'}));
 });
+
+test('editors can toggle imported UTC tasks without introducing or changing a legacy deadline',async()=>{
+ const path=board+'/cards/imported-utc',due='2026-11-03T09:30:00.000Z';
+ await env.withSecurityRulesDisabled(async context=>{
+  const db=context.firestore();
+  await setDoc(doc(db,path),{title:'Imported',createdBy:'admin',assigneeIds:['editor']});
+  await setDoc(doc(db,path+'/checklist/item'),{text:'Imported item',done:false,due});
+ });
+ const db=dbFor('editor'),item=doc(db,path+'/checklist/item');
+ const batch=writeBatch(db);
+ batch.update(item,{done:true});
+ batch.update(doc(db,path),{updatedBy:'editor',updatedAt:new Date().toISOString()});
+ await assertSucceeds(batch.commit());
+ const saved=(await getDoc(item)).data();
+ assert.equal(saved.due,due);assert.equal(saved.done,true);
+ await assertSucceeds(updateDoc(item,{done:false}));
+ await assertFails(updateDoc(doc(dbFor('member'),path+'/checklist/item'),{done:true}));
+ await assertFails(updateDoc(item,{assigneeId:'outsider'}));
+ await assertFails(updateDoc(item,{due:'2026-11-04T09:30:00.000Z'}));
+ await assertFails(updateDoc(item,{dueParts:{day:'04'}}));
+ await assertFails(setDoc(doc(db,path+'/checklist/new'),{text:'New item',due}));
+ await assertSucceeds(updateDoc(item,{due:'2026-11-03T17:30:00+08:00'}));
+});

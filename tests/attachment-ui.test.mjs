@@ -21,7 +21,7 @@ async function setup({observe=true}={}){
   const img={dataset:{storagePath:path},isConnected:true,src:'placeholder',alt:'圖片',removeAttribute(name){delete this[name];}};
   images.push(img);return img;
  };
- return {api:mod.namespace,requests,released,watched,add,cleared:()=>cleared,
+ return {api:mod.namespace,root,requests,released,watched,add,cleared:()=>cleared,
   intersect:(img,isIntersecting=true)=>notify([{target:img,isIntersecting}])};
 }
 
@@ -54,4 +54,36 @@ test('clear removes displayed images and late requests cannot restore revoked pr
 test('browsers without IntersectionObserver still load previews',async()=>{
  const {api,add,requests}=await setup({observe:false}),img=add();api.hydrateAttachmentImages();
  assert.equal(requests.length,1);requests[0].resolve('blob:fallback');await tick();assert.equal(img.src,'blob:fallback');
+});
+
+test('viewer releases private images on navigation, dismissal and revocation, including delayed reads',async()=>{
+ const {api,root,requests,released}=await setup();
+ const nodes=new Map();
+ const find=key=>{
+  if(!nodes.has(key)){
+   const classes=new Set();
+   nodes.set(key,{querySelector:find,showModal(){this.open=true;},close(){this.open=false;},
+    replaceChildren(child){this.child=child;},setAttribute(k,v){this[k]=v;},
+    classList:{toggle(k,on){if(on)classes.add(k);else classes.delete(k);},contains:k=>classes.has(k)}});
+  }
+  return nodes.get(key);
+ };
+ root.querySelector=find;root.createElement=()=>({});
+ const images=[{name:'Private',storagePath:'private/one'},{name:'External',src:'https://example.com/two.png'}];
+ const downloads=[],dialog=find('#imageViewer'),stage=find('.image-stage');
+ api.openImageViewer(images,0,a=>downloads.push(a.name));
+ assert.equal(dialog.open,true);assert.equal(requests[0].options.preview,true);
+ dialog.onkeydown({key:'ArrowRight',preventDefault(){}});
+ assert.equal(stage.child.src,images[1].src);
+ requests[0].resolve('blob:late');await tick();
+ assert.equal(stage.child.src,images[1].src);assert.deepEqual(released,['blob:late']);
+ await find('#downloadImage').onclick();assert.deepEqual(downloads,['External']);
+ find('#previousImage').onclick();requests[1].resolve('blob:first');await tick();
+ assert.equal(stage.child.src,'blob:first');stage.child.onload();find('#zoomImage').onclick();
+ assert.equal(find('#zoomImage')['aria-pressed'],'true');
+ find('#closeImage').onclick();assert.equal(dialog.open,false);
+ assert.deepEqual(released,['blob:late','blob:first']);
+ api.openImageViewer(images,0);api.clearAttachmentUI();requests[2].resolve('blob:revoked');await tick();
+ assert.equal(dialog.open,false);assert.equal(stage.child,undefined);
+ assert.deepEqual(released,['blob:late','blob:first','blob:revoked']);
 });

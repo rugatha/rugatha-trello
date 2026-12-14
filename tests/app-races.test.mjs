@@ -11,9 +11,9 @@ async function setup({search='',archiveLoad=async()=>[],deferredArchives=false,w
  const context=vm.createContext({console,structuredClone,setTimeout:()=>0,clearTimeout,Intl,Date,URLSearchParams,crypto:{randomUUID:()=>'copy-id'},
  document:{querySelector:element,querySelectorAll:s=>checklistControls[s]|| (s==='[data-comment-id]'?commentTargets:/^#[a-zA-Z]+$/.test(s)?[element(s)]:[]),addEventListener(){}},window:{location:{search},addEventListener(){}}});
  const data=()=>({users:[],boards:[{id:'b',name:'Board',columns:[{id:'col',name:'Todo'}],cards:[{id:'c',title:'Assigned',columnId:'col',createdAt:'2026-10-01T00:00:00Z',description:'',assignees:['viewer'],labels:[],checklist:structuredClone(checklist),...(checklistGroups?{checklistGroups:structuredClone(checklistGroups)}:{}),comments:[],attachments:[],attachmentArchiveLoaded:!deferredArchives}]}]});
- const deps={...cardOptions,saveBoardLabel:(...args)=>{const d=deferred();Object.assign(d,{args});labelWrites.push(d);return d.promise;},bindCommentComposer:()=>{},connectNotifications:()=>{},renderMentionText:()=>{},clearAttachmentUI:()=>{},hydrateAttachmentImages:()=>{},downloadAttachment:()=>{},bindAttachmentUpload:()=>{},listManagementMembers:managementLoad,createManagedBoard:managedCreate,setManagedAssignees:managedAssign,manageContentLifecycle:managedLifecycle,loadDeferredAttachmentArchives:archiveLoad,loadWorkspace:async(account,options)=>workspaceLoad?workspaceLoad(account,options,data):data(),subscribeWorkspace:(account,next,error)=>{const sub={account,next,error,stopped:false};subscriptions.push(sub);return ()=>sub.stopped=true;},persistWorkspace:(before,after,member)=>{const d=deferred();Object.assign(d,{before,after,member});writes.push(d);return d.promise;},restoreCard:()=>{const d=deferred();restores.push(d);return d.promise;},restoreAttachment:async()=>{},assignMovedOrderKey:()=>{}};
+ const deps={...cardOptions,saveBoardLabel:(...args)=>{const d=deferred();Object.assign(d,{args});labelWrites.push(d);return d.promise;},bindCommentComposer:()=>{},connectNotifications:()=>{},renderMentionText:()=>{},openImageViewer:()=>{},clearAttachmentUI:()=>{},hydrateAttachmentImages:()=>{},downloadAttachment:()=>{},bindAttachmentUpload:()=>{},listManagementMembers:managementLoad,createManagedBoard:managedCreate,setManagedAssignees:managedAssign,manageContentLifecycle:managedLifecycle,loadDeferredAttachmentArchives:archiveLoad,loadWorkspace:async(account,options)=>workspaceLoad?workspaceLoad(account,options,data):data(),subscribeWorkspace:(account,next,error)=>{const sub={account,next,error,stopped:false};subscriptions.push(sub);return ()=>sub.stopped=true;},persistWorkspace:(before,after,member)=>{const d=deferred();Object.assign(d,{before,after,member});writes.push(d);return d.promise;},restoreCard:()=>{const d=deferred();restores.push(d);return d.promise;},restoreAttachment:async()=>{},assignMovedOrderKey:()=>{}};
  const source=await fs.readFile(new URL('../src/app.js',import.meta.url),'utf8');
- const mod=new vm.SourceTextModule(source+'\nexport {selectBoard,applyGoogleAccount,save,restoreArchived,canEdit,openCard,refreshWorkspace,showArchive,canManage,openManagedBoard,openManagedAssignees,runManagedWrite,openLifecycle,canAdmin,openNotification,openLinkedCard};',{context});
+ const mod=new vm.SourceTextModule(source+'\nexport {selectBoard,applyGoogleAccount,save,readLiveBoards,restoreArchived,canEdit,openCard,refreshWorkspace,showArchive,canManage,openManagedBoard,openManagedAssignees,runManagedWrite,openLifecycle,canAdmin,openNotification,openLinkedCard};',{context});
  await mod.link(()=>new vm.SyntheticModule(Object.keys(deps),function(){for(const [k,v] of Object.entries(deps))this.setExport(k,v);},{context}));await mod.evaluate();
  // These race tests exercise board actions after the member selects a board.
  const api={...mod.namespace,applyGoogleAccount:async account=>{
@@ -671,4 +671,89 @@ test('a failed favorite save restores the previous navigation order',async()=>{
  assert.deepEqual(navigationIds(s),['second','first','normal','b']);
  s.writes[0].reject(Error('offline'));await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(navigationIds(s),['second','first','b','normal']);
+});
+
+const nextFrame=()=>new Promise(resolve=>setImmediate(resolve));
+test('title blur, description, label, checklist and rapid completion edits share one ordered queue',async()=>{
+ const check={dataset:{check:'item'},checked:true},label={dataset:{label:'red'},checked:true};
+ const {api,element,writes}=await setup({checklist:[{id:'item',done:false,text:'todo'}],
+  checklistControls:{'[data-check]':[check],'[data-label]':[label]}});
+ await api.applyGoogleAccount(account('editor'));api.openCard('c');
+ element('#cardTitleInput').onchange({target:{value:'New title'}});
+ element('#cardDescription').oninput({target:{value:'New description'}});
+ element('#cardDone').onchange({target:{checked:true}});
+ element('#cardCompletion').onclick();
+ check.onchange();label.onchange();
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].after.boards[0].cards[0].description,'');
+ assert.equal(writes[0].after.boards[0].cards[0].checklist[0].done,false);
+ writes[0].resolve([{boardId:'b',cardId:'c',updatedAt:'first'}]);await nextFrame();
+ assert.equal(writes.length,2);
+ const card=writes[1].after.boards[0].cards[0];
+ assert.equal(writes[1].before.boards[0].cards[0].updatedAt,'first');
+ assert.equal(card.updatedAt,'first');assert.equal(card.title,'New title');
+ assert.equal(card.description,'New description');assert.equal(card.done,false);
+ assert.equal(card.completedAt,'');assert.equal(card.checklist[0].done,true);
+ assert.deepEqual(Array.from(card.labels),['red']);
+ writes[1].resolve([]);await nextFrame();
+ assert.match(element('#cardSaveStatus').textContent,/已同步/);
+});
+test('closing before blur flushes text and failure retains the latest draft through reopen and retry',async()=>{
+ const {api,element,writes}=await setup();await api.applyGoogleAccount(account('editor'));api.openCard('c');
+ element('#cardDescription').oninput({target:{value:'First'}});
+ element('#closeCard').onclick();element('#editor').onclose();
+ assert.equal(writes.length,1);api.openCard('c');
+ element('#cardDescription').oninput({target:{value:'Latest'}});
+ writes[0].reject(Error('offline'));await nextFrame();
+ assert.equal(element('#editor').open,true);
+ assert.equal(element('#retryCard').hidden,false);
+ assert.match(element('#cardSaveStatus').textContent,/offline/);
+ element('#closeCard').onclick();element('#editor').onclose();assert.equal(writes.length,1);
+ assert.equal(element('#retryBoardChanges').hidden,false);
+ api.openCard('c');assert.match(element('#editor').innerHTML,/Latest/);
+ const retry=element('#retryCard').onclick();
+ assert.equal(writes[1].before.boards[0].cards[0].description,'');
+ assert.equal(writes[1].after.boards[0].cards[0].description,'Latest');
+ writes[1].resolve([]);await retry;
+ assert.equal(element('#retryCard').hidden,true);assert.equal(element('#retryBoardChanges').hidden,true);
+});
+test('a delayed live read cannot lock the editor or replace a more recent save',async()=>{
+ const read=deferred();
+ const {api,element,writes,subscriptions}=await setup({workspaceLoad:async(_,opts,data)=>opts?read.promise:data()});
+ await api.applyGoogleAccount(account('editor'));
+ subscriptions[0].next('b');const loading=api.readLiveBoards();
+ assert.equal(api.canEdit(),true);api.openCard('c');
+ element('#cardDescription').onchange({target:{value:'Keep this'}});
+ writes[0].resolve([]);await nextFrame();element('#editor').close();element('#editor').onclose();
+ read.resolve(writes[0].before);await loading;
+ api.openCard('c');assert.match(element('#editor').innerHTML,/Keep this/);
+});
+test('card opened during a scoped refresh edits the newly loaded object',async()=>{
+ const read=deferred();
+ const {api,element,writes}=await setup({workspaceLoad:async(_,opts,data)=>{
+  const loaded=data();if(opts){await read.promise;loaded.boards[0].cards[0].title='Fresh';}return loaded;
+ }});
+ await api.applyGoogleAccount(account('editor'));const reload=api.refreshWorkspace(['b']);api.openCard('c');
+ read.resolve();await reload;
+ assert.match(element('#editor').innerHTML,/Fresh/);
+ element('#cardCompletion').onclick();assert.equal(writes[0].after.boards[0].cards[0].done,true);
+ writes[0].resolve([]);await nextFrame();
+});
+test('queued changes cannot transfer to another account',async()=>{
+ const {api,element,writes}=await setup();await api.applyGoogleAccount(account('first'));api.openCard('c');
+ element('#cardCompletion').onclick();element('#cardDescription').oninput({target:{value:'private'}});
+ await api.applyGoogleAccount(account('second'));writes[0].resolve([]);await nextFrame();
+ api.openCard('c');assert.doesNotMatch(element('#editor').innerHTML,/private/);
+ assert.equal(writes.length,1);assert.equal(api.canEdit(),true);
+});
+test('board completion toggles without opening a card and is read-only for members',async()=>{
+ const button={dataset:{completeCard:'c'}};
+ const {api,element,writes}=await setup({checklistControls:{'[data-complete-card]':[button]}});
+ await api.applyGoogleAccount(account('editor'));assert.match(element('#columns').innerHTML,/data-complete-card="c"/);
+ button.onclick({stopPropagation(){}});assert.notEqual(element('#editor').open,true);
+ assert.equal(writes[0].after.boards[0].cards[0].done,true);
+ writes[0].resolve([]);await nextFrame();
+ await api.applyGoogleAccount({...account('reader'),workspaceRole:'member'});
+ assert.doesNotMatch(element('#columns').innerHTML,/data-complete-card/);
+ button.onclick({stopPropagation(){}});assert.equal(writes.length,1);
 });

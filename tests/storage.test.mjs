@@ -256,3 +256,31 @@ test('checklist drag order is persisted and restored on workspace reload',async(
  const items=loaded.boards[0].cards[0].checklist;
  assert.deepEqual(Array.from(items,item=>item.id),['c','a','b']);assert.equal(items[2].done,true);
 });
+
+test('editing legacy blanks and reordered date maps does not cause a false conflict',async()=>{
+ const root='workspaces/main/boards/b',path=root+'/cards/c';
+ const remote=new Map([[root,{name:'Test'}],[path,{title:'Legacy',description:null,due:null,dueParts:{year:'2026',month:'10'}}]]);
+ const {api,writes}=await setup(remote);
+ const before=await api.loadWorkspace({accessboard:['b']}),after=structuredClone(before);
+ Object.assign(after.boards[0].cards[0],{description:'new',labels:['red'],due:'2026-12-31T23:59:00+08:00',dueParts:{year:'2026',month:'12'}});
+ remote.get(path).dueParts={month:'10',year:'2026'};
+ await api.persistWorkspace(before,after,'m');
+ assert.equal(writes.length,1);assert.equal(writes[0][2].description,'new');
+ remote.get(path).dueParts.month='11';
+ await assert.rejects(api.persistWorkspace(before,after,'m'),/其他成員/);
+});
+test('a checklist toggle tolerates unrelated parent updates but rejects archived or deleting cards',async()=>{
+ const a=fixture(),path='workspaces/main/boards/b/cards/c';
+ a.boards[0].cards[0].checklist=[{id:'t',text:'test',done:false}];
+ const b=structuredClone(a);b.boards[0].cards[0].checklist[0].done=true;
+ const remote=documents(a);Object.assign(remote.get(path),{title:'Other edit',updatedAt:'new'});
+ const {api,writes}=await setup(remote);
+ await api.persistWorkspace(a,b,'m');
+ assert.deepEqual(Object.keys(writes.find(w=>w[1]===path)[2]).sort(),['updatedAt','updatedBy']);
+ for(const field of ['archived','deleting']){
+   remote.get(path)[field]=true;
+   await assert.rejects(api.persistWorkspace(a,b,'m'),/封存或正在刪除/);
+   delete remote.get(path)[field];
+ }
+ assert.equal(writes.length,2);
+});
